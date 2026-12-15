@@ -166,13 +166,15 @@ class TranscodeService:
             matches_host = proto in ('http', 'https') and bool(host)
         if not matches_host or headers.get('origin') != expected:
             raise RequestError(403, 'Same-origin request required')
+        return expected
 
     async def configuration(self, reader, method, headers):
         if not self.editor.available():
             raise RequestError(403, 'Deployment editing unavailable')
         body = None
+        origin = ''
         if method == 'POST':
-            self.require_same_origin(headers)
+            origin = self.require_same_origin(headers)
             if headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
                 raise RequestError(415, 'JSON required')
             size = headers.get('content-length', '')
@@ -182,7 +184,7 @@ class TranscodeService:
         elif method != 'GET':
             raise RequestError(405, 'GET or POST required')
         try:
-            return await asyncio.to_thread(self.editor.request, body)
+            return await asyncio.to_thread(self.editor.request, body, origin=origin)
         except Conflict:
             raise RequestError(409, 'Deployment defaults changed. Reload before saving.') from None
         except PermissionError:

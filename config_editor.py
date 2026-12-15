@@ -2,6 +2,7 @@
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 from hashlib import sha256
+from ipaddress import IPv6Address
 import json
 import math
 import os
@@ -9,10 +10,17 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+from urllib.parse import unquote, urljoin, urlsplit
 from refresh_control import locked
 
 SORT = ('filename', 'filename-desc', 'oldest', 'newest')
 INVALID_MANIFEST_NAME = re.compile(r'[/\\\x00-\x1f\ud800-\udfff]')
+# Match the gallery's isIgnoredDirectoryName when checking the root listing.
+IGNORED_DIRECTORIES = {
+    '@eadir', '#recycle', '@recycle', '$recycle.bin', '.trash', '.trashes',
+    '.appledouble', '__macosx', '.spotlight-v100', '.fseventsd', '.snapshot',
+    '.snapshots', 'system volume information', 'lost+found'
+}
 # Keep in sync with isImageFile and isVideoFile in the gallery.
 MEDIA_SUFFIX = re.compile(
     r'\.(?:jpe?g|png|webp|gif|avif|bmp|heic|heif|mp4|mov|webm|m4v|avi|wmv|asf|mpg|mpeg|mkv|3gp|3g2)$',
@@ -74,6 +82,9 @@ def build_runtime(saved, env):
             preview = 'thumbnails/' + source['path'][7:] if thumbs else None
             assign(source, section, 'thumbnailPath', preview, 'THUMBNAILS')
             assign(source, section, 'manifestPath', 'folderframe-data/library.json' if manifest else None, 'MANIFEST')
+            if not manifest and source.get('discoveryMode') == 'manifest':
+                # Preserve the saved choice for when the worker is enabled again.
+                assign(source, section, 'discoveryMode', 'directory', 'MANIFEST')
         if mounted or not (manifest and refresh):
             assign(source, section, 'refreshPath', 'folderframe-api/refresh' if manifest and refresh else None,
                    'MANUAL_REFRESH' if manifest else 'MANIFEST')
@@ -105,7 +116,64 @@ def valid(key, value, ids):
     return key == 'album' and '\\' not in value and not {'.', '..'}.intersection(value.split('/'))
 
 
-def valid_manifest_index(index):
+def url_origin(url):
+    if '[' in url.netloc or ']' in url.netloc:
+        # Validate the entire authority before comparing equivalent IPv6 spellings.
+        literal = re.fullmatch(r'\[([0-9A-Fa-f:.]+)\](?::[0-9]*)?', url.netloc)
+        if not literal:
+            raise ValueError('Invalid IPv6 authority')
+        host = IPv6Address(literal.group(1)).compressed
+    else:
+        host = url.hostname
+    port = url.port if url.port is not None else {'http': 80, 'https': 443}.get(url.scheme)
+    return url.scheme, host, port
+
+
+def resolve_chunk_path(path, directory):
+    """Resolve URL dot segments before comparing paths, preserving empty segments."""
+    if not path.startswith('/'):
+        path = directory + path
+    path = re.sub(r'%2[eE]', '.', path)
+    if path.rpartition('/')[2] in ('', '.', '..'):
+        return None
+    # Unlike filesystem normalization, sub//../file removes the empty segment.
+    parts = []
+    for part in path[1:].split('/'):
+        if part == '..':
+            if parts:
+                parts.pop()
+        elif part != '.':
+            parts.append(part)
+    return '/' + '/'.join(parts)
+
+
+def valid_chunk_reference(descriptor, index_url):
+    """Check the public URL of a mounted chunk without requesting it."""
+    file = descriptor.get('file') if isinstance(descriptor, dict) else None
+    if (not isinstance(file, str) or not file or file != file.strip()
+            or re.search(r'[\\?#\x00-\x1f\ud800-\udfff]|%2[fF]|%(?![a-fA-F0-9]{2})', file)):
+        return False
+    try:
+        # For HTTP(S), browsers treat two or more leading slashes as an authority.
+        # Normalize only that prefix. Slashes inside the path are significant.
+        chunk = urlsplit(re.sub(r'^((?:https?:)?//)/+', r'\1', file, flags=re.I))
+        if chunk.scheme and chunk.scheme != index_url.scheme:
+            return False
+        if chunk.netloc:
+            if chunk.username is not None or url_origin(chunk._replace(scheme=index_url.scheme)) != url_origin(index_url):
+                return False
+        directory = index_url.path.rpartition('/')[0] + '/'
+        resolved = resolve_chunk_path(chunk.path, directory)
+        if not resolved or not resolved.startswith(directory):
+            return False
+        path = re.sub(r'/+', '/', unquote(resolved, errors='strict'))
+    except ValueError:
+        return False
+    return (path != index_url.path and bool(path.rpartition('/')[2].strip())
+            and not re.search(r'[\\\x00-\x1f]', path))
+
+
+def valid_manifest_index(index, manifest_url):
     """Mirror the gallery's version 1 index and root listing checks before a save."""
     if (not isinstance(index, dict) or type(index.get('version')) not in (int, float)
             or index['version'] != 1 or not isinstance(index.get('chunks'), dict)):
@@ -114,8 +182,14 @@ def valid_manifest_index(index):
     if (not isinstance(root, dict) or root.get('path') != ''
             or not isinstance(root.get('folders'), list) or not isinstance(root.get('files'), list)):
         return False
+    index_url = urlsplit(manifest_url)
     for name in root['folders']:
         if not isinstance(name, str) or name in ('', '.', '..') or INVALID_MANIFEST_NAME.search(name):
+            return False
+        normalized = name.lower()
+        if normalized in IGNORED_DIRECTORIES or normalized.startswith('.trash-'):
+            continue
+        if not valid_chunk_reference(index['chunks'].get(name), index_url):
             return False
     for entry in root['files']:
         path = entry.get('path') if isinstance(entry, dict) else None
@@ -223,7 +297,7 @@ class ConfigEditor:
         revision = sha256(raw + encode(runtime) + encode(managed)).hexdigest()
         return {'saved': saved, 'runtime': runtime, 'managed': managed, 'revision': revision}
 
-    def request(self, body=None):
+    def request(self, body=None, *, origin=''):
         if not self.available():
             raise PermissionError('Deployment editing unavailable')
         with locked(self.persistent):
@@ -242,15 +316,15 @@ class ConfigEditor:
             content = encode(state['saved'])
             updated = self.snapshot(content)
             for source in updated['runtime']['sources']:
-                if source.get('discoveryMode') != 'manifest':
-                    continue
-                if not source.get('manifestPath'):
-                    raise ValueError('Manifest path required')
                 changes = data['changes'].get('sources.' + source['id'], {})
-                if changes.get('discoveryMode') == 'manifest' and source['path'].startswith('photos/'):
+                selecting_manifest = changes.get('discoveryMode') == 'manifest'
+                if (selecting_manifest or source.get('discoveryMode') == 'manifest') and not source.get('manifestPath'):
+                    raise ValueError('Manifest path required')
+                if selecting_manifest and source['path'].startswith('photos/'):
                     path = self.env.get('FOLDERFRAME_MANIFEST_PATH', '/config/folderframe-data/library.json')
                     index = json.loads(Path(path).read_bytes()) if Path(path).is_file() else {}
-                    if not valid_manifest_index(index):
+                    manifest_url = urljoin(origin + '/', source['manifestPath'])
+                    if not valid_manifest_index(index, manifest_url):
                         raise ValueError('Manifest is unavailable')
             result = editor_response(updated)
             # Prepare both replacements and a rollback before touching either file.

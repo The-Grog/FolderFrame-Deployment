@@ -97,12 +97,16 @@ The Unraid fields below provide optional overrides for common settings:
 | Remember Browser Preferences | `FOLDERFRAME_REMEMBER_PREFERENCES` | `defaults.rememberPreferences` | `true`, `false` |
 | Generate Thumbnails | `FOLDERFRAME_THUMBNAILS` | `sources[0].thumbnailPath` in the runtime copy | `true`, `false` |
 | Video Thumbnails | `FOLDERFRAME_VIDEO_THUMBNAILS` | Worker video poster generation; enabled by default | `true`, `false` |
-| Persistent Media Manifest | `FOLDERFRAME_MANIFEST` | `sources[0].manifestPath` in the runtime copy | `true`, `false` |
+| Persistent Media Manifest | `FOLDERFRAME_MANIFEST` | Manifest path and discovery for mounted libraries | `true`, `false` |
 | Library Scan Interval | `FOLDERFRAME_THUMBNAIL_INTERVAL` | Shared background worker | Integer seconds from `60` to `86400` |
 
 Blank override fields defer to the persistent JSON file. Explicit overrides are applied to a generated runtime copy; the persistent JSON file is never rewritten.
 
 ## Persistent thumbnails and manifest
+
+Turning off **Persistent Media Manifest** temporarily switches mounted libraries
+set to **Manifest only** to **Directory**. Turning it back on restores the
+saved discovery choice. The gallery editor remains available if enabled.
 
 **Video Thumbnails** defaults to `true`, also for existing containers without the
 variable. The same worker sequentially generates a WebP poster for each supported

@@ -6,9 +6,10 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import SplitResult
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config_editor import ConfigEditor, build_runtime
+from config_editor import ConfigEditor, build_runtime, url_origin
 from transcode_service import TranscodeService
 
 
@@ -155,7 +156,9 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         await self.request(body, 400)
         root = {'path': '', 'folders': ['Trip-\U0001f4f7'],
                 'files': [{'path': 'photo-\U0001f4f7.JPG'}, {'path': 'live.MOV'}]}
-        valid = {'version': 1, 'root': root, 'chunks': {}}
+        folder = root['folders'][0]
+        root['folders'].append('@eaDir')
+        valid = {'version': 1, 'root': root, 'chunks': {folder: {'file': 'library.d/trip.json'}}}
         original = self.saved.read_bytes(), self.public.read_bytes()
         bad_records = [
             {'path': 'Trip'}, {'files': {}}, {'folders': None}, {'folders': ['']},
@@ -167,6 +170,13 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
             {'folders': ['bad\ud800']}, {'folders': ['bad\udfff']}
         ]
         invalid = [{'root': {}}, {'version': True}, {'chunks': []}]
+        invalid.extend({'chunks': {folder: descriptor}} for descriptor in [
+            None, [], {}, {'file': 42}, {'file': ''}, {'file': ' '}, {'file': '../outside.json'},
+            {'file': '%2e%2e/outside.json'}, {'file': 'https://other.example/trip.json'}, {'file': ' //other.example/trip.json'},
+            {'file': 'library.d/'}, {'file': 'trip.json?x'}, {'file': 'trip.json#x'},
+            {'file': 'bad\ud800.json'}, {'file': 'library.d\\trip.json'}
+        ])
+        invalid.append({'chunks': {'Other': {'file': 'library.d/other.json'}}})
         invalid.extend({'root': {**root, **change}} for change in bad_records)
         for bad in invalid:
             with self.subTest(bad=bad):
@@ -176,6 +186,97 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         manifest.write_text(json.dumps(valid))
         updated = await self.request(body)
         self.assertEqual(updated['runtime']['sources'][0]['discoveryMode'], 'manifest')
+
+    async def test_chunk_urls_use_public_manifest_origin_and_path(self):
+        host = 'gallery.example:8443'
+        origin = 'https://' + host
+        self.api.public_origin = origin
+        index_url = origin + '/folderframe-data/library.json'
+        accepted = ['library.d/trip.json', 'library.d/../trip.json', 'library.d/100%25.json',
+                    '/folderframe-data/library.d/trip.json', origin + '/folderframe-data/library.d/trip.json',
+                    origin + '/folderframe-data/old/../library.d/trip.json']
+        rejected = ['library.json', './library.json', 'library.d/../library.json', '%6cibrary.json',
+                    '/folderframe-data/library.json', index_url, 'library.d/%2e%2e/library.json',
+                    origin + '/folderframe-data/library.d/../library.json',
+                    origin + '/folderframe-data/../outside.json', '//' + host + '/folderframe-data/%2e%2e/outside.json',
+                    'https://gallery.example/folderframe-data/trip.json', 'http://' + host + '/folderframe-data/trip.json',
+                    'https://user@' + host + '/folderframe-data/trip.json', '/folderframe-data-other/trip.json',
+                    'bad%2Fname.json', 'bad%5Cname.json', 'bad%.json']
+        # Empty segments count when '..' removes its predecessor, for every URL form.
+        for prefix in ('', '/folderframe-data/', '//' + host + '/folderframe-data/', origin + '/folderframe-data/'):
+            accepted.extend([prefix + 'sub//../library.json', prefix + 'sub//%2e%2e/library.json'])
+            rejected.extend([prefix + 'sub//../../library.json', prefix + 'sub/..//library.json'])
+        rejected.extend(['///folderframe-data/trip.json', '////folderframe-data/trip.json',
+                         'https:///folderframe-data/trip.json'])
+        accepted.append('///' + host + '/folderframe-data/trip.json')
+        await self.check_chunk_urls(host, origin, accepted, rejected)
+
+    def test_ipv6_authority_validation_does_not_rely_on_urlsplit_rejecting_junk(self):
+        # Some Python versions return a hostname even with text outside the brackets.
+        for authority in ('[::1]junk:8080', 'prefix[::1]:8080', '[::1%25eth0]:8080'):
+            with self.subTest(authority=authority), self.assertRaises(ValueError):
+                url_origin(SplitResult('http', authority, '/', '', ''))
+
+    async def test_ipv6_chunk_authority_must_be_complete_and_match_the_origin(self):
+        host = '[::1]:8080'
+        origin = 'http://' + host
+        path = '/folderframe-data/trip.json'
+        accepted = [origin + path, 'http://[0:0:0:0:0:0:0:1]:8080' + path, '//[::0001]:8080' + path]
+        rejected = ['http://[::1]junk:8080' + path, '//prefix[::1]:8080' + path,
+                    'http://[::1]:8080junk' + path, 'http://[::1%25eth0]:8080' + path,
+                    'http://[::2]:8080' + path, 'http://[::1]:8081' + path,
+                    'http://[::1]' + path, 'https://[::1]:8080' + path,
+                    'http://[0:0:0:0:0:0:0:1]:8080/folderframe-data/library.json']
+        await self.check_chunk_urls(host, origin, accepted, rejected)
+
+    async def check_chunk_urls(self, host, origin, accepted, rejected):
+        manifest = self.saved.parent / 'library.json'
+        self.env['FOLDERFRAME_MANIFEST_PATH'] = str(manifest)
+        original = self.saved.read_bytes(), self.public.read_bytes()
+        body = {'revision': (await self.request())['revision'],
+                'changes': {'sources.main': {'discoveryMode': 'manifest'}}}
+        for file in accepted + rejected:
+            with self.subTest(file=file):
+                self.saved.write_bytes(original[0])
+                self.public.write_bytes(original[1])
+                manifest.write_text(json.dumps({'version': 1, 'root': {'path': '', 'folders': ['Trip'], 'files': []},
+                                                'chunks': {'Trip': {'file': file}}}))
+                await self.request(body, 200 if file in accepted else 400, origin=origin, host=host)
+                if file in rejected:
+                    self.assertEqual((self.saved.read_bytes(), self.public.read_bytes()), original)
+                else:
+                    for path in (self.saved, self.public):
+                        self.assertEqual(json.loads(path.read_text())['sources'][0]['discoveryMode'], 'manifest')
+
+    async def test_manifest_only_survives_disabling_and_reenabling_generation(self):
+        mounted = self.config['sources'][0]
+        mounted['discoveryMode'] = 'manifest'
+        self.config['sources'][2].update(manifestPath='external.json', discoveryMode='manifest')
+        self.saved.write_text(json.dumps(self.config))
+        self.env['FOLDERFRAME_MANIFEST'] = 'false'
+        self.public.write_text(json.dumps(build_runtime(self.config, self.env)[0]))
+        state = await self.request()
+        local, other, external = state['runtime']['sources']
+        self.assertEqual(local['discoveryMode'], 'directory')
+        self.assertNotIn('manifestPath', local)
+        self.assertNotIn('discoveryMode', other)
+        self.assertEqual(external['discoveryMode'], 'manifest')
+        self.assertEqual(external['manifestPath'], 'external.json')
+        self.assertEqual(state['managed']['sources.main.discoveryMode'], 'FOLDERFRAME_MANIFEST')
+        self.assertEqual(state['saved']['sources'][0]['discoveryMode'], 'manifest')
+        await self.request({'revision': state['revision'],
+                            'changes': {'sources.main': {'discoveryMode': 'auto'}}}, 403)
+        await self.request({'revision': state['revision'],
+                            'changes': {'sources.two': {'discoveryMode': 'manifest'}}}, 400)
+        await self.request({'revision': state['revision'], 'changes': {'defaults': {'interval': 10}}})
+        self.assertEqual(json.loads(self.public.read_text())['sources'][0]['discoveryMode'], 'directory')
+        self.assertEqual(json.loads(self.saved.read_text())['sources'][0], mounted)
+        self.env['FOLDERFRAME_MANIFEST'] = 'true'
+        restored = await self.request()
+        self.assertEqual(restored['runtime']['sources'][0]['discoveryMode'], 'manifest')
+        self.assertEqual(restored['runtime']['sources'][0]['manifestPath'], 'folderframe-data/library.json')
+        self.assertNotIn('sources.main.discoveryMode', restored['managed'])
+        self.assertEqual(restored['runtime']['defaults']['interval'], 10)
 
     async def test_restart_and_disable_keep_json_without_exposing_saved_path(self):
         self.config['sources'][0]['manifestPath'] = 'original.json'

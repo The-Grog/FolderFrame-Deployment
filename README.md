@@ -432,6 +432,21 @@ the container locks only the shared interval. Clear that variable and
 recreate the container to use the underlying JSON value. Library IDs,
 mounts, paths, worker settings and the editor switch stay outside the editor.
 
+With `FOLDERFRAME_MANIFEST=false`, mounted libraries saved as **Manifest only**
+use **Directory** until you enable manifest generation again. Options shows
+Discovery as managed during that time. The saved choice stays in appdata.
+
+When switching to **Manifest only**, the browser checks every selected
+library's index. The API independently reads the local index for mounted
+libraries (`photos/` paths). It resolves chunk URLs against the public
+manifest URL using the verified request origin. Each visible top-level folder
+must reference a file inside the index directory on the same origin. A
+reference to the index itself is invalid.
+
+The API does not fetch external indexes. Direct API clients must check those
+indexes before saving. Neither check downloads chunks, so availability and
+contents are verified only when the gallery loads each chunk.
+
 If a save fails, check appdata permissions and free space, then reload to
 check the current values before retrying. For manual recovery, disable the
 editor, restore your backed-up JSON in appdata and restart. To reach Options
