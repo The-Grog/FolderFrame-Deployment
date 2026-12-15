@@ -87,7 +87,7 @@ The Unraid fields below provide optional overrides for common settings:
 | --- | --- | --- | --- |
 | Source Label | `FOLDERFRAME_SOURCE_LABEL` | `sources[0].label` | Any non-empty display label |
 | Starting View | `FOLDERFRAME_STARTING_VIEW` | `defaults.view` | `folders`, `all` |
-| Default Sort | `FOLDERFRAME_DEFAULT_SORT` | `defaults.sort` | `filename`, `newest`, `oldest` |
+| Default Sort | `FOLDERFRAME_DEFAULT_SORT` | `defaults.sort` | `filename`, `filename-desc`, `newest`, `oldest` |
 | Slideshow Interval | `FOLDERFRAME_SLIDESHOW_INTERVAL` | `defaults.interval` | `3`, `5`, `10`, `15`, `30`, `60`, `300`, `900`, `3600` |
 | Image Display Mode | `FOLDERFRAME_IMAGE_MODE` | `defaults.imageMode` | `fit`, `original` |
 | Start Automatically | `FOLDERFRAME_AUTOPLAY` | `defaults.autoplay` | `true`, `false` |
@@ -244,6 +244,38 @@ For rollback, edit the Repository field to a known version tag such as `ghcr.io/
 ## Security
 
 FolderFrame has no built-in authentication or TLS. Anyone who can reach it can browse and download mounted media and read the served configuration. Keep it on a trusted network unless a separate access layer provides authentication and TLS. Never mount an entire share, repository, secrets, private files, or symlinks to private locations.
+
+## Enable Deployment Editing
+
+Leave **Enable Deployment Editing** set to `false` for browser-only
+preferences. Set it to `true` and click **Apply** to allow changes to
+`folderframe.config.json` in appdata. **Anyone with WebUI access can
+change defaults while enabled.** FolderFrame adds no login. Limit access
+externally or switch editing off again after saving.
+
+To let only selected computers edit defaults, follow the
+[nginx or Caddy IP allowlist examples](README.md#optional-ip-restrictions-for-deployment-editing)
+before enabling the switch. Make sure other devices cannot bypass the proxy
+using the Unraid host's **Web Port** or the container's own IP address.
+
+For an existing template missing the field, edit the container, choose
+**Add another Path, Port, Variable, Label or Device**, select **Variable**,
+and set the key to `FOLDERFRAME_CONFIG_EDITOR` and the value to `true`.
+An omitted variable defaults to `false`. Use a compatible image and
+writable appdata.
+
+Open **Gallery options → Edit configuration → Deployment defaults**.
+Fields controlled by container variables are read-only. Clear the matching
+Unraid variable and apply the template to use the saved JSON value.
+Switching editing off preserves saved defaults. If controls are hidden,
+open the gallery with `?controls=1&tv=0&autoplay=0&remember=0`.
+
+If a reverse proxy handles HTTPS, set **Public HTTPS Origin** under the
+advanced settings to the browser origin, such as `https://photos.example.org`.
+Leave it blank for direct HTTP. This setting applies to both deployment
+saves and manual Refresh. See [HTTPS behind a reverse proxy](README.md#https-behind-a-reverse-proxy)
+for the required Host header and port. On older templates add the variable
+`FOLDERFRAME_PUBLIC_ORIGIN` manually.
 
 ## Manual Refresh
 

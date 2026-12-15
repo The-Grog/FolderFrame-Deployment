@@ -11,6 +11,7 @@ import signal
 import stat
 from uuid import uuid4
 from refresh_control import request as request_refresh, status as refresh_status
+from config_editor import ConfigEditor, Conflict
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -115,13 +116,31 @@ async def terminate(process):
         await asyncio.gather(completed, return_exceptions=True)
 
 
+def public_origin(value):
+    """Pin the browser-visible HTTPS origin without trusting client-supplied proxy headers."""
+    if not value:
+        return ''
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme == 'https' and parsed.hostname and parsed.username is None
+                and value == 'https://' + parsed.netloc and not parsed.netloc.endswith(':')
+                and not re.search(r'[\s\\,]', value) and parsed.port not in (0, 443)):
+            return value
+    except ValueError:
+        pass
+    raise ValueError('FOLDERFRAME_PUBLIC_ORIGIN must be https://host with an optional non-default port')
+
+
 class TranscodeService:
     def __init__(self, root='/media', enabled=True, limit=2, threads=2,
                  startup_timeout=20, stall_timeout=30, executable='ffmpeg',
-                 refresh_enabled=True, refresh_path='/config/folderframe-data/refresh-request.json'):
+                 refresh_enabled=True, refresh_path='/config/folderframe-data/refresh-request.json',
+                 origin=''):
+        self.public_origin = public_origin(origin)
         self.root, self.enabled, self.limit, self.threads = root, enabled, limit, threads
         self.refresh_enabled = refresh_enabled
         self.refresh_path = Path(refresh_path)
+        self.editor = ConfigEditor()
         self.startup_timeout, self.stall_timeout = startup_timeout, stall_timeout
         self.executable = executable
         self.active = 0
@@ -134,6 +153,44 @@ class TranscodeService:
                       f'Content-Length: {len(body)}\r\nCache-Control: no-store\r\n'
                       'Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n').encode() + body)
         await asyncio.wait_for(writer.drain(), 5)
+
+    def require_same_origin(self, headers):
+        host = headers.get('host', '')
+        if self.public_origin:
+            # The outer TLS proxy must preserve Host, including any custom port.
+            expected = self.public_origin
+            matches_host = expected == f'https://{host}'
+        else:
+            proto = headers.get('x-forwarded-proto', 'http').split(',')[0].strip()
+            expected = f'{proto}://{host}'
+            matches_host = proto in ('http', 'https') and bool(host)
+        if not matches_host or headers.get('origin') != expected:
+            raise RequestError(403, 'Same-origin request required')
+
+    async def configuration(self, reader, method, headers):
+        if not self.editor.available():
+            raise RequestError(403, 'Deployment editing unavailable')
+        body = None
+        if method == 'POST':
+            self.require_same_origin(headers)
+            if headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+                raise RequestError(415, 'JSON required')
+            size = headers.get('content-length', '')
+            if 'transfer-encoding' in headers or not re.fullmatch(r'[0-9]{1,6}', size) or not 0 < int(size) <= 65536:
+                raise RequestError(413, 'Expected 1 to 65536 bytes')
+            body = await asyncio.wait_for(reader.readexactly(int(size)), 5)
+        elif method != 'GET':
+            raise RequestError(405, 'GET or POST required')
+        try:
+            return await asyncio.to_thread(self.editor.request, body)
+        except Conflict:
+            raise RequestError(409, 'Deployment defaults changed. Reload before saving.') from None
+        except PermissionError:
+            raise RequestError(403, 'Deployment editing unavailable or field managed by deployment') from None
+        except (ValueError, TypeError, KeyError, RecursionError):
+            raise RequestError(400, 'Check configuration values and manifest availability') from None
+        except OSError:
+            raise RequestError(500, 'Could not update configuration. Check appdata and reload.') from None
 
     async def handle(self, reader, writer):
         task = asyncio.current_task()
@@ -159,6 +216,10 @@ class TranscodeService:
             if not target.startswith('/') or target.startswith('//'):
                 raise RequestError(400, 'Invalid request')
             parsed = urlsplit(target)
+            if parsed.path == '/folderframe-api/config':
+                result = await self.configuration(reader, method, headers)
+                await self.reply(writer, 200, result)
+                return
             if parsed.path == '/folderframe-api/refresh':
                 if not self.refresh_enabled:
                     raise RequestError(404, 'Manual refresh is disabled')
@@ -174,11 +235,7 @@ class TranscodeService:
                     return
                 if method != 'POST':
                     raise RequestError(405, 'POST required')
-                host = headers.get('host', '')
-                proto = headers.get('x-forwarded-proto', 'http').split(',')[0].strip()
-                origin = headers.get('origin', '')
-                if not host or proto not in ('http', 'https') or origin != f'{proto}://{host}':
-                    raise RequestError(403, 'Same-origin request required')
+                self.require_same_origin(headers)
                 request_id = headers.get('x-folderframe-request-id', '')
                 if not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', request_id):
                     request_id = uuid4().hex
@@ -188,7 +245,8 @@ class TranscodeService:
             if method != 'GET':
                 raise RequestError(405, 'GET required')
             if parsed.path == '/folderframe-api/capabilities':
-                await self.reply(writer, 200, {'videoTranscode': self.enabled, 'mediaPath': '/photos/', 'manualRefresh': self.refresh_enabled})
+                await self.reply(writer, 200, {'videoTranscode': self.enabled, 'mediaPath': '/photos/',
+                                              'manualRefresh': self.refresh_enabled, 'configEditor': self.editor.available()})
                 return
             if parsed.path != '/folderframe-api/transcode' or not self.enabled:
                 raise RequestError(404, 'Service unavailable')
@@ -314,6 +372,7 @@ async def main():
     if refresh_enabled not in ('true', 'false'):
         raise ValueError('FOLDERFRAME_MANUAL_REFRESH must be true or false')
     service = TranscodeService(enabled=enabled == 'true',
+        origin=os.environ.get('FOLDERFRAME_PUBLIC_ORIGIN', ''),
         limit=integer_setting('FOLDERFRAME_TRANSCODE_JOBS', 2, 8),
         threads=integer_setting('FOLDERFRAME_TRANSCODE_THREADS', 2, 16),
         refresh_enabled=refresh_enabled == 'true')

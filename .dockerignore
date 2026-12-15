@@ -5,6 +5,7 @@
 !thumbnail_worker.py
 !transcode_service.py
 !refresh_control.py
+!config_editor.py
 !service_runner.py
 !upstream/
 !upstream/docs/
@@ -14,6 +15,7 @@
 !upstream/styles.css
 !upstream/app.js
 !upstream/about.js
+!upstream/options.js
 !upstream/scripts/
 !upstream/scripts/write_build_info.py
 !upstream/settings.js

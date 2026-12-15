@@ -17,6 +17,7 @@ PUBLIC_TEXT = [
     ROOT / "thumbnail_worker.py",
     ROOT / "transcode_service.py",
     ROOT / "service_runner.py",
+    ROOT / "config_editor.py",
     ROOT / "TRANSCODING.md",
 ]
 PRIVATE_MARKERS = (
@@ -39,6 +40,7 @@ UNRAID_OVERRIDES = {
     "Remember Browser Preferences": "FOLDERFRAME_REMEMBER_PREFERENCES",
 }
 WORKER_OVERRIDES = {
+    "Enable Deployment Editing": ("FOLDERFRAME_CONFIG_EDITOR", "false"),
     "Manual Refresh": ("FOLDERFRAME_MANUAL_REFRESH", "true"),
 }
 THUMBNAIL_OVERRIDES = {
@@ -87,6 +89,10 @@ class PublicMetadataTests(unittest.TestCase):
             for name, attrs in configs.items()
             if attrs["Type"] == "Variable" and name not in WORKER_OVERRIDES and name not in THUMBNAIL_OVERRIDES and name not in TRANSCODE_OVERRIDES
         }
+        origin = configs["Public HTTPS Origin"]
+        self.assertEqual(actual.pop("Public HTTPS Origin"), "FOLDERFRAME_PUBLIC_ORIGIN")
+        self.assertEqual(origin["Default"], "")
+        self.assertEqual(origin["Required"], "false")
         self.assertEqual(actual, UNRAID_OVERRIDES)
         for name in UNRAID_OVERRIDES:
             with self.subTest(name=name):
@@ -125,10 +131,11 @@ class PublicMetadataTests(unittest.TestCase):
             with self.subTest(variable=variable):
                 self.assertIn(f"{variable}:", text)
         self.assertIn('FOLDERFRAME_THUMBNAILS: "${FOLDERFRAME_THUMBNAILS:-true}"', text)
+        self.assertIn('FOLDERFRAME_PUBLIC_ORIGIN: "${FOLDERFRAME_PUBLIC_ORIGIN:-}"', text)
         self.assertIn('FOLDERFRAME_VIDEO_THUMBNAILS: "${FOLDERFRAME_VIDEO_THUMBNAILS:-true}"', text)
         self.assertIn('FOLDERFRAME_MANIFEST: "${FOLDERFRAME_MANIFEST:-true}"', text)
         self.assertIn('FOLDERFRAME_THUMBNAIL_INTERVAL: "${FOLDERFRAME_THUMBNAIL_INTERVAL:-3600}"', text)
-        for variable, default in TRANSCODE_OVERRIDES.values():
+        for variable, default in {**WORKER_OVERRIDES, **TRANSCODE_OVERRIDES}.values():
             with self.subTest(variable=variable):
                 self.assertIn(f'{variable}: "${{{variable}:-{default}}}"', text)
         self.assertNotIn("privileged:", text)
@@ -168,11 +175,10 @@ class PublicMetadataTests(unittest.TestCase):
         self.assertIn("rm -rf /media/cdrom /media/floppy /media/usb", dockerfile)
         self.assertIn("FOLDERFRAME_THUMBNAILS", entrypoint)
         self.assertIn("FOLDERFRAME_MANIFEST", entrypoint)
-        self.assertIn('manifestPath = "folderframe-data/library.json"', entrypoint)
-        self.assertIn('workerStatusPath = "folderframe-data/worker-status.json"', entrypoint)
-        self.assertIn("del(.thumbnailPath)", entrypoint)
-        self.assertIn("del(.manifestPath)", entrypoint)
-        self.assertIn("del(.workerStatusPath)", entrypoint)
+        self.assertIn("config_editor.py", entrypoint)
+        for asset in ("config_editor.py", "upstream/options.js"):
+            self.assertIn(asset, dockerfile)
+            self.assertIn("!" + asset, dockerignore)
         self.assertIn("service_runner.py", entrypoint)
         self.assertIn("thumbnail_worker.py", (ROOT / "service_runner.py").read_text())
         self.assertIn("COPY upstream/generate_thumbnails.py", dockerfile)

@@ -411,6 +411,130 @@ Report packaging, Docker, and Unraid issues in [FolderFrame Deployment issues](h
 
 Maintainer release and verification procedures are documented in [MAINTAINERS.md](MAINTAINERS.md).
 
+## Deployment editing
+
+**Off by default.** FolderFrame has no built-in login. Anyone who can
+reach an enabled editor can change shared defaults, including display
+and GPS visibility. Keep the switch off on public galleries or restrict
+access to the gallery and API through your proxy. You can enable it just
+while editing and disable it again afterward.
+
+Set `FOLDERFRAME_CONFIG_EDITOR=true` in Compose's `.env` or the container
+environment and recreate the container. Open **Gallery options → Edit
+configuration → Deployment defaults**. Browser preferences are separate.
+The editor needs writable appdata and a compatible gallery version. It works
+with transcoding and manual Refresh disabled.
+
+**Save as deployment defaults** updates `/config/folderframe.config.json`
+and regenerates the public runtime JSON. The server checks the revision and
+rejects changes to managed fields. For example, a slideshow interval set in
+the container locks only the shared interval. Clear that variable and
+recreate the container to use the underlying JSON value. Library IDs,
+mounts, paths, worker settings and the editor switch stay outside the editor.
+
+If a save fails, check appdata permissions and free space, then reload to
+check the current values before retrying. For manual recovery, disable the
+editor, restore your backed-up JSON in appdata and restart. To reach Options
+when controls are hidden, use `?controls=1&tv=0&autoplay=0&remember=0`.
+
+### HTTPS behind a reverse proxy
+
+Leave `FOLDERFRAME_PUBLIC_ORIGIN` blank for direct HTTP access. If an outer
+proxy terminates HTTPS and forwards HTTP to the bundled Caddy server, set
+`FOLDERFRAME_PUBLIC_ORIGIN=https://photos.example.org` in the container
+environment and recreate the container. Use the exact origin shown by
+`window.location.origin`, including a nonstandard port such as `:8443`.
+Omit the path, trailing slash and default `:443`.
+
+Preserve the browser's original Host header including the port. For nginx,
+use `proxy_set_header Host $http_host;`. When set, only that HTTPS origin
+and matching Host are accepted for deployment saves and manual Refresh.
+Direct HTTP requests to either action will return 403. The setting does
+not enable editing or restrict who can visit the site. Keep the backend
+private and apply access restrictions at your proxy.
+
+### Optional IP restrictions for deployment editing
+
+You can let one computer edit deployment defaults while everyone else uses
+the gallery and browser preferences. Restrict both reads and writes to
+`/folderframe-api/config`. Leave `/folderframe-api/capabilities` available
+to viewers because video playback also uses it. The rules below leave
+Manual Refresh, transcoding and the public `/folderframe.config.json` alone.
+
+**Before enabling editing**, make the proxy the only way viewers can reach
+FolderFrame. Otherwise they can bypass the rule using the container's
+published port. Use the setup that matches where your proxy runs.
+
+- **Proxy on the Docker host.** Replace the Compose port mapping with
+  `"127.0.0.1:8088:8080"`. See [Docker's port publishing guidance](https://docs.docker.com/engine/network/port-publishing/)
+  for the localhost limitation on Docker versions before 28.
+- **Proxy in Docker.** Put both containers on a private Docker network,
+  remove FolderFrame's published port and replace `127.0.0.1:8088` below
+  with `folderframe:8080`. Only attach trusted containers to this network.
+
+These examples use a **trusted LAN** with a single HTTP proxy on port 8090.
+Choose one proxy and replace `192.0.2.10` with the editor computer's LAN
+address. Reserve it in DHCP. A CIDR range allows every address in that
+range. An IP rule grants access to anyone using that address. Keep existing
+authentication and TLS in place on networks where you need them.
+
+#### nginx
+
+Add this server block inside `http`. The [nginx access rules](https://nginx.org/en/docs/http/ngx_http_access_module.html)
+run in order, so keep `deny all` last.
+
+```nginx
+server {
+    listen 8090;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    location = /folderframe-api/config {
+        allow 192.0.2.10;
+        deny all;
+        proxy_pass http://127.0.0.1:8088;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8088;
+    }
+}
+```
+
+#### Caddy
+
+Use this site block in the **external proxy's** Caddyfile. FolderFrame's
+bundled Caddy continues to serve the app on container port 8080.
+
+```caddyfile
+http://:8090 {
+	@blockedEditor {
+		path /folderframe-api/config
+		not remote_ip 192.0.2.10
+	}
+	respond @blockedEditor 403
+	reverse_proxy 127.0.0.1:8088
+}
+```
+
+Both examples assume viewers connect directly to the proxy.
+[Caddy's `remote_ip`](https://caddyserver.com/docs/caddyfile/matchers#remote-ip)
+matches the connecting peer. If another proxy sits in front, apply the
+rule at the first trusted proxy that sees the client address. Allowing a
+shared proxy's address could grant editing to every viewer behind it.
+
+#### Verify the restriction
+
+1. Validate and reload the proxy. From a second device, confirm that the
+   direct FolderFrame port is unreachable and that opening
+   `/folderframe-api/config` through the proxy returns HTTP 403.
+2. Enable `FOLDERFRAME_CONFIG_EDITOR=true` and recreate FolderFrame.
+   Open the gallery through the proxy on both devices.
+3. The allowed computer should see **Deployment defaults** under
+   **Gallery options → Edit configuration**. The other device should see
+   only browser settings. Both should still load the gallery and receive
+   JSON from `/folderframe-api/capabilities`.
+
 ## Manual Refresh
 
 With the persistent manifest enabled, the container advertises a same-origin **Refresh** endpoint. Refresh requests the existing incremental thumbnail/metadata/manifest worker; it does not start a second generator or force regeneration of unchanged files. One pending request is coalesced while a scan is active, accepted work survives a worker restart, and bounded outcome plus coalesced-ID history lets clients reconcile an accepted request after later scans or reconnects. Retrying an ambiguous request with the same client ID is idempotent, including when it joined another pending request. Set `FOLDERFRAME_MANUAL_REFRESH=false` to disable the endpoint while keeping scheduled scans. Anyone able to use an unprotected WebUI can request a scan, so preserve the same reverse-proxy authentication boundary for `/folderframe-api/refresh`.

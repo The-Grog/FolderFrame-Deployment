@@ -108,7 +108,7 @@ host_port=$(docker port "$name" 8080/tcp | awk -F: 'NR == 1 { print $NF }')
 base="http://127.0.0.1:$host_port"
 curl --retry 30 --retry-all-errors --retry-delay 1 --retry-max-time 60 \
   --connect-timeout 2 --max-time 5 --fail "$base/" -o "$work/index.html"
-for asset in docs/images/folderframe-logo.png docs/images/folderframe-logo-back.png docs/images/folderframe-icon.png styles.css app.js settings.js resilience.js vendor/heic-to-1.5.2/heic-to.js THIRD_PARTY_NOTICES.md; do
+for asset in docs/images/folderframe-logo.png docs/images/folderframe-logo-back.png docs/images/folderframe-icon.png styles.css app.js options.js settings.js resilience.js vendor/heic-to-1.5.2/heic-to.js THIRD_PARTY_NOTICES.md; do
   curl --fail "$base/$asset" -o "$work/asset"
   test -s "$work/asset"
 done
@@ -290,3 +290,37 @@ fi
 for path in .git/config MONETIZATION.md TODO_PRIVATE.md Dockerfile Caddyfile folderframe-data/secret.txt folderframe-data/thumbnail-cache.json folderframe-data/thumbnail-failures.json config/folderframe.config.json; do
   test "$(curl -s -o /dev/null -w '%{http_code}' "$base/$path")" = 404
 done
+
+# Recreate the same appdata with deployment editing enabled. Exercise Caddy,
+# including Origin forwarding, independent of manual refresh and transcoding.
+test "$(curl -s -o /dev/null -w '%{http_code}' "$base/folderframe-api/config")" = 403
+docker rm -f "$name" >/dev/null
+docker run -d --name "$name" --platform "$platform" -p 127.0.0.1::8080 \
+  -v "$config:/config" -e FOLDERFRAME_CONFIG_EDITOR=true \
+  -e FOLDERFRAME_MANUAL_REFRESH=false -e FOLDERFRAME_VIDEO_TRANSCODE=false \
+  -e FOLDERFRAME_THUMBNAILS=false -e FOLDERFRAME_MANIFEST=false \
+  -e FOLDERFRAME_SLIDESHOW_INTERVAL=15 "$image" >/dev/null
+host_port=$(docker port "$name" 8080/tcp | awk -F: 'NR == 1 { print $NF }')
+base="http://127.0.0.1:$host_port"
+curl --retry 30 --retry-all-errors --retry-delay 1 --fail "$base/folderframe-api/config" -o "$work/editor.json"
+revision=$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c["managed"]["defaults.interval"]=="FOLDERFRAME_SLIDESHOW_INTERVAL"; print(c["revision"])' "$work/editor.json")
+curl --fail -H "Origin: $base" -H 'Content-Type: application/json' \
+  -d "{\"revision\":\"$revision\",\"changes\":{\"embed\":{\"interval\":30}}}" \
+  "$base/folderframe-api/config" -o "$work/saved.json"
+curl --fail "$base/folderframe.config.json" -o "$work/edited.json"
+python3 - "$work/edited.json" "$config/folderframe.config.json" <<'PY'
+import json, sys
+runtime, saved = [json.load(open(path)) for path in sys.argv[1:]]
+assert runtime["defaults"]["interval"] == 15
+assert saved["defaults"]["interval"] == 5
+assert saved["embed"]["interval"] == runtime["embed"]["interval"] == 30
+PY
+docker restart "$name" >/dev/null
+host_port=$(docker port "$name" 8080/tcp | awk -F: 'NR == 1 { print $NF }')
+curl --retry 30 --retry-all-errors --retry-delay 1 --fail \
+  "http://127.0.0.1:$host_port/folderframe.config.json" -o "$work/after-edit-restart.json"
+cmp "$work/edited.json" "$work/after-edit-restart.json"
+
+# TLS termination with a temporary CA, isolated from the host and gallery.
+docker run --rm -i --platform "$platform" --network none --entrypoint python3 \
+  "$image" - < "$(dirname "$0")/smoke_https.py"
