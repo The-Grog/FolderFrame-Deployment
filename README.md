@@ -145,7 +145,9 @@ the container. The file survives image updates.
     {
       "id": "photos",
       "label": "Family Photos",
-      "path": "photos/"
+      "path": "photos/",
+      "minVideoDurationSeconds": 0,
+      "maxVideoDurationSeconds": 0
     }
   ],
   "defaults": {
@@ -161,6 +163,15 @@ the Docker bind mount or Unraid **Media Folder** field. When thumbnail or
 manifest generation is enabled, the container adds their browser paths to its
 runtime copy automatically. Explicit environment variables override matching
 JSON settings without changing the persistent file.
+
+Per-library `minVideoDurationSeconds` and `maxVideoDurationSeconds` each default
+to zero (disabled). Positive values include videos at both boundaries and
+exclude known durations strictly outside the range. Fractions are accepted.
+If both are enabled, the minimum must be no greater than the maximum. Unknown
+or invalid durations stay visible, including during directory fallback.
+Change either limit live in **Gallery options → Edit configuration → Libraries**
+for this browser/session or enabled deployment defaults. No manifest rebuild
+or media probes are needed.
 
 The configuration is served to browsers, so do not store passwords, tokens,
 host filesystem paths, or other secrets in it. See the app's

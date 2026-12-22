@@ -271,7 +271,11 @@ writable appdata.
 Open **Gallery options → Edit configuration → Deployment defaults**.
 Fields controlled by container variables are read-only. Clear the matching
 Unraid variable and apply the template to use the saved JSON value.
-Switching editing off preserves saved defaults. If controls are hidden,
+In **Libraries**, set minimum or maximum video length independently (zero
+disables either limit). Known manifest durations within both boundaries remain
+visible, including equal endpoints. Unknown durations remain visible. Changes
+apply live and do not require a worker rescan. Switching editing off preserves
+saved defaults. If controls are hidden,
 open the gallery with `?controls=1&tv=0&autoplay=0&remember=0`.
 
 If a reverse proxy handles HTTPS, set **Public HTTPS Origin** under the

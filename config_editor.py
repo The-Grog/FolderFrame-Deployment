@@ -34,7 +34,8 @@ CHOICES = {
 FLAGS = {'shuffle', 'autoRefresh', 'tvMode', 'autoplay', 'rememberPreferences',
          'controls', 'showFilenames', 'showDownloadButton', 'showCopyButton',
          'showButtonLabels', 'showExifPanel', 'showGps'}
-LIBRARY = {'label', 'scanCache', 'hideLivePhotoCompanions', 'minVideoDurationSeconds', 'discoveryMode'}
+LIBRARY = {'label', 'scanCache', 'hideLivePhotoCompanions', 'minVideoDurationSeconds',
+           'maxVideoDurationSeconds', 'discoveryMode'}
 SETTINGS = FLAGS | CHOICES.keys() | {'interval', 'refreshInterval', 'album', 'source'}
 # One ownership map for startup, editor locks and saves. Blank means inherit JSON.
 ENV = {
@@ -103,7 +104,7 @@ def valid(key, value, ids):
         return type(value) is int and value in (3, 5, 10, 15, 30, 60, 300, 900, 3600)
     if key == 'refreshInterval':
         return type(value) is int and 1 <= value <= 86400
-    if key == 'minVideoDurationSeconds':
+    if key in ('minVideoDurationSeconds', 'maxVideoDurationSeconds'):
         return type(value) in (int, float) and 0 <= value <= sys.float_info.max and math.isfinite(value)
     if key == 'discoveryMode':
         return value in ('directory', 'auto', 'manifest')
@@ -206,6 +207,10 @@ class Conflict(Exception):
     pass
 
 
+class DurationRangeError(ValueError):
+    pass
+
+
 def apply_changes(saved, managed, changes):
     sources = {'sources.' + source['id']: source for source in saved['sources']}
     ids = {source['id'] for source in saved['sources']}
@@ -231,6 +236,15 @@ def apply_changes(saved, managed, changes):
                 target[key] = value
             else:
                 raise ValueError('Invalid value for ' + key)
+    # Check the resulting range after applying all fields, including inherited
+    # values that were not part of this request.
+    for source in sources.values():
+        minimum = source.get('minVideoDurationSeconds', 0)
+        maximum = source.get('maxVideoDurationSeconds', 0)
+        if not valid('minVideoDurationSeconds', minimum, ids) or not valid('maxVideoDurationSeconds', maximum, ids):
+            raise ValueError('Video length limits must be finite, nonnegative numbers')
+        if minimum and maximum and minimum > maximum:
+            raise DurationRangeError('Minimum video length must not exceed maximum video length when both are enabled.')
 
 
 def encode(data):

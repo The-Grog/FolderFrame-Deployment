@@ -132,6 +132,41 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         self.saved.write_text(json.dumps(self.config, indent=4))
         await self.request(body, 409)
 
+    async def test_video_duration_ranges_validate_partial_edits_and_survive_restart(self):
+        revision = (await self.request())['revision']
+        first = await self.request({'revision': revision, 'changes': {
+            'sources.main': {'minVideoDurationSeconds': 5.25, 'maxVideoDurationSeconds': 120.5},
+            'sources.two': {'maxVideoDurationSeconds': 3.5}}})
+        self.assertEqual(first['runtime']['sources'][0]['maxVideoDurationSeconds'], 120.5)
+        self.assertEqual(first['saved']['sources'][0]['minVideoDurationSeconds'], 5.25)
+        self.assertEqual(first['runtime']['sources'][1]['maxVideoDurationSeconds'], 3.5)
+        self.assertNotIn('maxVideoDurationSeconds', first['runtime']['sources'][2])
+        original = self.saved.read_bytes(), self.public.read_bytes()
+        for changes in (
+            {'maxVideoDurationSeconds': 5.24}, {'minVideoDurationSeconds': 120.51},
+            {'minVideoDurationSeconds': 9, 'maxVideoDurationSeconds': 8},
+            *({'maxVideoDurationSeconds': value} for value in (-1, True, '120', float('inf'), float('nan'))),
+        ):
+            with self.subTest(changes=changes):
+                response = await self.request({'revision': first['revision'],
+                                               'changes': {'sources.main': changes}}, 400)
+                if changes == {'maxVideoDurationSeconds': 5.24}:
+                    self.assertIn('Minimum video length', response['error'])
+                self.assertEqual((self.saved.read_bytes(), self.public.read_bytes()), original)
+        equal = await self.request({'revision': first['revision'], 'changes': {
+            'sources.main': {'maxVideoDurationSeconds': 5.25}}})
+        self.assertEqual(equal['runtime']['sources'][0]['maxVideoDurationSeconds'], 5.25)
+        disabled = await self.request({'revision': equal['revision'], 'changes': {
+            'sources.main': {'maxVideoDurationSeconds': 0},
+            'sources.two': {'maxVideoDurationSeconds': None}}})
+        self.assertNotIn('maxVideoDurationSeconds', disabled['saved']['sources'][1])
+        self.assertEqual(disabled['runtime']['sources'][0]['maxVideoDurationSeconds'], 0)
+        restarted, _ = build_runtime(json.loads(self.saved.read_text()), self.env)
+        self.assertEqual(restarted, disabled['runtime'])
+        self.assertEqual(restarted['sources'][0]['minVideoDurationSeconds'], 5.25)
+        self.assertEqual(restarted['sources'][0]['extra'], 42)
+        self.assertEqual(restarted['defaults']['interval'], 5)
+
     async def test_failure_publishing_rolls_back(self):
         before = [p.read_bytes() for p in (self.saved, self.public)]
         replace = os.replace

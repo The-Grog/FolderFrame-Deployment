@@ -11,7 +11,7 @@ import signal
 import stat
 from uuid import uuid4
 from refresh_control import request as request_refresh, status as refresh_status
-from config_editor import ConfigEditor, Conflict
+from config_editor import ConfigEditor, Conflict, DurationRangeError
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -189,6 +189,8 @@ class TranscodeService:
             raise RequestError(409, 'Deployment defaults changed. Reload before saving.') from None
         except PermissionError:
             raise RequestError(403, 'Deployment editing unavailable or field managed by deployment') from None
+        except DurationRangeError as error:
+            raise RequestError(400, str(error)) from None
         except (ValueError, TypeError, KeyError, RecursionError):
             raise RequestError(400, 'Check configuration values and manifest availability') from None
         except OSError:
