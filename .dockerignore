@@ -6,6 +6,7 @@
 !transcode_service.py
 !refresh_control.py
 !config_editor.py
+!hidden_files.py
 !service_runner.py
 !upstream/
 !upstream/docs/

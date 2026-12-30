@@ -12,6 +12,7 @@ import stat
 from uuid import uuid4
 from refresh_control import request as request_refresh, status as refresh_status
 from config_editor import ConfigEditor, Conflict, DurationRangeError
+from hidden_files import HiddenFiles, InvalidHiddenFile, MAX_BYTES as MAX_HIDDEN_BYTES
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -196,6 +197,32 @@ class TranscodeService:
         except OSError:
             raise RequestError(500, 'Could not update configuration. Check appdata and reload.') from None
 
+    async def hidden_files(self, reader, method, headers, *, public=False):
+        body = None
+        if method == 'POST' and not public:
+            self.require_same_origin(headers)
+            if headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+                raise RequestError(415, 'JSON required')
+            size = headers.get('content-length', '')
+            if ('transfer-encoding' in headers or not re.fullmatch(r'[0-9]{1,8}', size)
+                    or not 0 < int(size) <= MAX_HIDDEN_BYTES):
+                raise RequestError(413, 'Hidden file request is too large')
+            body = await asyncio.wait_for(reader.readexactly(int(size)), 10)
+        elif method != 'GET':
+            raise RequestError(405, 'Unsupported hidden file method')
+        try:
+            return await asyncio.to_thread(HiddenFiles(self.editor).request, body, public=public)
+        except Conflict:
+            raise RequestError(409, 'Hidden files changed elsewhere. Reload the list and review your edits.') from None
+        except PermissionError as error:
+            raise RequestError(403, str(error)) from None
+        except InvalidHiddenFile as error:
+            raise RequestError(422, str(error)) from None
+        except (ValueError, TypeError, KeyError, RecursionError):
+            raise RequestError(400, 'Invalid hidden file changes') from None
+        except OSError:
+            raise RequestError(500, 'Could not access the hidden file in appdata') from None
+
     async def handle(self, reader, writer):
         task = asyncio.current_task()
         self.tasks.add(task)
@@ -220,6 +247,10 @@ class TranscodeService:
             if not target.startswith('/') or target.startswith('//'):
                 raise RequestError(400, 'Invalid request')
             parsed = urlsplit(target)
+            if parsed.path in ('/folderframe-api/hidden-files', '/folderframe-api/hidden-files/public'):
+                result = await self.hidden_files(reader, method, headers, public=parsed.path.endswith('/public'))
+                await self.reply(writer, 200, result)
+                return
             if parsed.path == '/folderframe-api/config':
                 result = await self.configuration(reader, method, headers)
                 await self.reply(writer, 200, result)
@@ -250,7 +281,8 @@ class TranscodeService:
                 raise RequestError(405, 'GET required')
             if parsed.path == '/folderframe-api/capabilities':
                 await self.reply(writer, 200, {'videoTranscode': self.enabled, 'mediaPath': '/photos/',
-                                              'manualRefresh': self.refresh_enabled, 'configEditor': self.editor.available()})
+                                              'manualRefresh': self.refresh_enabled, 'configEditor': self.editor.available(),
+                                              'hiddenFiles': HiddenFiles(self.editor).available()})
                 return
             if parsed.path != '/folderframe-api/transcode' or not self.enabled:
                 raise RequestError(404, 'Service unavailable')

@@ -18,6 +18,7 @@ PUBLIC_TEXT = [
     ROOT / "transcode_service.py",
     ROOT / "service_runner.py",
     ROOT / "config_editor.py",
+    ROOT / "hidden_files.py",
     ROOT / "TRANSCODING.md",
 ]
 PRIVATE_MARKERS = (
@@ -176,7 +177,7 @@ class PublicMetadataTests(unittest.TestCase):
         self.assertIn("FOLDERFRAME_THUMBNAILS", entrypoint)
         self.assertIn("FOLDERFRAME_MANIFEST", entrypoint)
         self.assertIn("config_editor.py", entrypoint)
-        for asset in ("config_editor.py", "upstream/options.js"):
+        for asset in ("config_editor.py", "hidden_files.py", "upstream/options.js"):
             self.assertIn(asset, dockerfile)
             self.assertIn("!" + asset, dockerignore)
         self.assertIn("service_runner.py", entrypoint)

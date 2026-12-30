@@ -436,6 +436,12 @@ configuration → Deployment defaults**. Browser preferences are separate.
 The editor needs writable appdata and a compatible gallery version. It works
 with transcoding and manual Refresh disabled.
 
+Under **Slideshow**, **Blurred background** defaults to **Off**, including in
+TV mode. Set `"blurredBackground"` to `"photos"` or `"all"` in the shared
+defaults, main gallery or embed settings to enable it. Video backdrops use
+available generated posters. Browser preferences and URL overrides follow
+the normal settings precedence.
+
 **Save as deployment defaults** updates `/config/folderframe.config.json`
 and regenerates the public runtime JSON. The server checks the revision and
 rejects changes to managed fields. For example, a slideshow interval set in
@@ -462,6 +468,46 @@ If a save fails, check appdata permissions and free space, then reload to
 check the current values before retrying. For manual recovery, disable the
 editor, restore your backed-up JSON in appdata and restart. To reach Options
 when controls are hidden, use `?controls=1&tv=0&autoplay=0&remember=0`.
+
+### Shared Hidden Items
+
+Set `"allowHide": true` for the library in `sources` to offer **Hide from
+gallery**, **Hide folder**, and **Gallery Options → Hidden Items** editing. All
+devices is available when `FOLDERFRAME_CONFIG_EDITOR=true` and appdata is
+writable. This browser keeps a separate local list. Shared and browser lists
+are additive, and only deployment editing can remove a shared exclusion.
+
+The container reads and serves `/config/folderframe.hidden.json` independently
+of configuration saves and library scans. Back up and restore it alongside
+`folderframe.config.json`. Disabling the editor leaves the shared list active.
+The worker and the media mount need no write access for this feature.
+
+```json
+{
+  "version": 1,
+  "sources": {
+    "photos": {
+      "files": ["Vacation/IMG_1234.JPG"],
+      "folders": ["Screenshots", "Vacation/Outtakes"]
+    }
+  }
+}
+```
+
+Use the stable source ID and exact, library-relative paths. A folder hides
+current and future descendants. Removing its entry preserves independent
+exclusions inside it. Missing files retain their entries. Renamed or moved
+items have a new path. Fix an invalid JSON file before using the editor.
+Concurrent saves are checked against the list revision.
+
+Use Actions in Hidden Items to exchange plain-text lists. End folder paths
+with `/` in pasted text. Review ambiguous filenames and invalid entries before
+saving. A static host can serve the same JSON next to the gallery config.
+Other devices pick up changes on a gallery refresh or reload.
+
+This is a visibility setting. Original files and their direct URLs remain
+accessible. The public JSON can disclose file and folder names. Filesystem
+ignore markers and automatic media filters remain independent.
 
 ### HTTPS behind a reverse proxy
 

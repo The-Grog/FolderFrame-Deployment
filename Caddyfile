@@ -17,6 +17,12 @@
 		file_server
 	}
 
+	# Read the public hidden list even when deployment editing is disabled.
+	handle /folderframe.hidden.json {
+		rewrite * /folderframe-api/hidden-files/public
+		reverse_proxy 127.0.0.1:8081
+	}
+
 	# The app's default source is photos/. Media is mounted separately.
 	redir /photos /photos/ 308
 	handle_path /photos/* {
