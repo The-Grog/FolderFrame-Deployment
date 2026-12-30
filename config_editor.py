@@ -35,7 +35,7 @@ FLAGS = {'shuffle', 'autoRefresh', 'tvMode', 'autoplay', 'rememberPreferences',
          'controls', 'showFilenames', 'showDownloadButton', 'showCopyButton',
          'showButtonLabels', 'showExifPanel', 'showGps'}
 LIBRARY = {'label', 'scanCache', 'hideLivePhotoCompanions', 'minVideoDurationSeconds',
-           'maxVideoDurationSeconds', 'discoveryMode'}
+           'maxVideoDurationSeconds', 'discoveryMode', 'allowHide'}
 SETTINGS = FLAGS | CHOICES.keys() | {'interval', 'refreshInterval', 'album', 'source'}
 # One ownership map for startup, editor locks and saves. Blank means inherit JSON.
 ENV = {
@@ -96,7 +96,7 @@ def build_runtime(saved, env):
 
 
 def valid(key, value, ids):
-    if key in FLAGS or key in ('scanCache', 'hideLivePhotoCompanions'):
+    if key in FLAGS or key in ('scanCache', 'hideLivePhotoCompanions', 'allowHide'):
         return type(value) is bool
     if key in CHOICES:
         return value in CHOICES[key]

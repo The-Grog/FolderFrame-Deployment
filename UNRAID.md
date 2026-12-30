@@ -278,6 +278,13 @@ apply live and do not require a worker rescan. Switching editing off preserves
 saved defaults. If controls are hidden,
 open the gallery with `?controls=1&tv=0&autoplay=0&remember=0`.
 
+For shared manual exclusions, enable hiding for the library and use **Hidden
+Items** in Gallery Options. Back up `folderframe.hidden.json` in the same
+appdata directory as `folderframe.config.json`. This list persists across
+container replacements, applies with deployment editing disabled, and works
+with read-only media mounts. See [Shared Hidden Items](README.md#shared-hidden-items)
+for the schema and bulk lists.
+
 If a reverse proxy handles HTTPS, set **Public HTTPS Origin** under the
 advanced settings to the browser origin, such as `https://photos.example.org`.
 Leave it blank for direct HTTP. This setting applies to both deployment
