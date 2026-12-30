@@ -436,6 +436,12 @@ configuration → Deployment defaults**. Browser preferences are separate.
 The editor needs writable appdata and a compatible gallery version. It works
 with transcoding and manual Refresh disabled.
 
+Under **Slideshow**, **Blurred background** defaults to **Off**, including in
+TV mode. Set `"blurredBackground"` to `"photos"` or `"all"` in the shared
+defaults, main gallery or embed settings to enable it. Video backdrops use
+available generated posters. Browser preferences and URL overrides follow
+the normal settings precedence.
+
 **Save as deployment defaults** updates `/config/folderframe.config.json`
 and regenerates the public runtime JSON. The server checks the revision and
 rejects changes to managed fields. For example, a slideshow interval set in

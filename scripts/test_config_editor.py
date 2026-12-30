@@ -95,6 +95,24 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(runtime['index'], {'shuffle': False})
         self.assertEqual(runtime['sources'][0]['label'], 'Library')
 
+    async def test_blurred_background_settings_save_and_validate_across_profiles(self):
+        initial = await self.request()
+        changes = {'defaults': {'blurredBackground': 'photos'}, 'index': {'blurredBackground': 'off'},
+                   'embed': {'blurredBackground': 'all'}}
+        state = await self.request({'revision': initial['revision'], 'changes': changes})
+        for scope, fields in changes.items():
+            self.assertEqual(state['saved'][scope]['blurredBackground'], fields['blurredBackground'])
+            self.assertEqual(state['runtime'][scope]['blurredBackground'], fields['blurredBackground'])
+        before = self.saved.read_bytes(), self.public.read_bytes()
+        for invalid in ('on', True, [], 1):
+            await self.request({'revision': state['revision'],
+                                'changes': {'embed': {'blurredBackground': invalid}}}, 400)
+        self.assertEqual((self.saved.read_bytes(), self.public.read_bytes()), before)
+        restored = await self.request({'revision': state['revision'],
+                                       'changes': {'embed': {'blurredBackground': None}}})
+        self.assertNotIn('blurredBackground', restored['runtime']['embed'])
+        self.assertEqual(restored['runtime']['defaults']['blurredBackground'], 'photos')
+
     async def test_public_origin_requires_matching_host_and_origin(self):
         host = 'photos.example.org:8443'
         origin = 'https://' + host

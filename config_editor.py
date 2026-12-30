@@ -28,6 +28,7 @@ MEDIA_SUFFIX = re.compile(
 CHOICES = {
     'view': ('folders', 'all'), 'sort': SORT, 'folderSort': SORT,
     'sortDateSource': ('capture', 'mtime'), 'imageMode': ('fit', 'original'),
+    'blurredBackground': ('off', 'photos', 'all'),
     'gridDensity': ('comfortable', 'compact', 'spacious'),
     'videoTranscodeFallback': ('auto', 'off'),
 }
